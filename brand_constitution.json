@@ -91,5 +91,26 @@
     "tone_match": 0.25,
     "forbidden_word_penalty": 0.20,
     "clip_length_fit": 0.15
+  },
+  "faceless_pipeline": {
+    "default_voice": "male_us",
+    "default_duration_seconds": 60,
+    "default_orientation": "vertical",
+    "default_llm_model": "openai/gpt-4o-mini",
+    "music_volume": 0.08,
+    "default_platforms": ["youtube"],
+    "youtube": {
+      "category_id": "28",
+      "privacy": "public"
+    },
+    "tiktok": {
+      "max_caption_chars": 150
+    },
+    "instagram": {
+      "max_caption_chars": 2200
+    },
+    "facebook": {
+      "max_caption_chars": 2200
+    }
   }
 }

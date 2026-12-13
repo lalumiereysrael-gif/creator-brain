@@ -211,6 +211,82 @@ TabPane {
     color: #888888;
     dock: bottom;
 }
+
+/* ── Faceless Panel ── */
+#faceless-panel {
+    layout: vertical;
+    padding: 1;
+}
+
+#faceless-topic-input {
+    margin: 1 0;
+    border: solid #1A1A2E;
+    background: #0D0D1A;
+    color: #F0F0F0;
+    width: 100%;
+}
+
+#faceless-topic-input:focus {
+    border: solid #00FFB2;
+}
+
+#faceless-controls {
+    layout: horizontal;
+    height: 5;
+    margin: 1 0;
+}
+
+#btn-run-faceless {
+    background: #FF6B35;
+    color: #0A0A0A;
+    margin-right: 1;
+    text-style: bold;
+}
+
+#btn-run-faceless:hover {
+    background: #E05020;
+}
+
+#btn-clear-faceless-log {
+    background: #1A1A2E;
+    color: #888888;
+    border: solid #333;
+}
+
+#faceless-log {
+    border: solid #1A1A2E;
+    background: #050510;
+    height: 1fr;
+    margin-top: 1;
+}
+
+.toggle-btn {
+    background: #1A1A2E;
+    color: #888888;
+    border: solid #333;
+    margin-right: 1;
+    min-width: 10;
+}
+
+.toggle-btn.selected {
+    background: #1A1A2E;
+    color: #00FFB2;
+    border: solid #00FFB2;
+}
+
+.platform-btn {
+    background: #1A1A2E;
+    color: #888888;
+    border: solid #333;
+    margin-right: 1;
+    min-width: 12;
+}
+
+.platform-btn.selected {
+    background: #1A1A2E;
+    color: #00FFB2;
+    border: solid #00FFB2;
+}
 """
 
 
@@ -426,6 +502,128 @@ class CorpusTab(Static):
 
 
 # ---------------------------------------------------------------------------
+# Faceless Tab
+# ---------------------------------------------------------------------------
+
+class FacelessTab(Static):
+    """⑤ FACELESS — topic-to-video pipeline control."""
+
+    _selected_voice: str       = "male_us"
+    _selected_duration: int    = 60
+    _selected_orientation: str = "vertical"
+    _selected_platforms: set   = None
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self._selected_platforms = {"youtube"}
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="faceless-panel"):
+            yield Label("TOPIC", classes="section-title")
+            yield Input(
+                placeholder="  e.g. how AI is replacing manual workflows",
+                id="faceless-topic-input",
+            )
+
+            yield Label("NICHE", classes="section-title")
+            with Horizontal():
+                for n in ["technology", "finance", "health", "business", "productivity"]:
+                    cls = "toggle-btn selected" if n == "technology" else "toggle-btn"
+                    yield Button(n, id=f"niche-{n}", classes=cls)
+
+            yield Label("VOICE", classes="section-title")
+            with Horizontal():
+                for v, label in [("male_us","♂ US"), ("female_us","♀ US"),
+                                  ("male_uk","♂ UK"), ("female_uk","♀ UK")]:
+                    cls = "toggle-btn selected" if v == "male_us" else "toggle-btn"
+                    yield Button(label, id=f"voice-{v}", classes=cls)
+
+            yield Label("DURATION", classes="section-title")
+            with Horizontal():
+                for d in [30, 60, 90]:
+                    cls = "toggle-btn selected" if d == 60 else "toggle-btn"
+                    yield Button(f"{d}s", id=f"dur-{d}", classes=cls)
+
+            yield Label("ORIENTATION", classes="section-title")
+            with Horizontal():
+                yield Button("⬜ Vertical 9:16",   id="orient-vertical",   classes="toggle-btn selected")
+                yield Button("▬ Horizontal 16:9", id="orient-horizontal", classes="toggle-btn")
+
+            yield Label("PLATFORMS", classes="section-title")
+            with Horizontal():
+                for pid, plabel in [("youtube","▶ YouTube"), ("tiktok","♪ TikTok"),
+                                     ("instagram","📷 Instagram"), ("facebook","👥 Facebook")]:
+                    cls = "platform-btn selected" if pid == "youtube" else "platform-btn"
+                    yield Button(plabel, id=f"plat-{pid}", classes=cls)
+
+            with Horizontal(id="faceless-controls"):
+                yield Button("⚡ RUN FACELESS", id="btn-run-faceless")
+                yield Button("✕ CLEAR",         id="btn-clear-faceless-log")
+
+            yield Label("", id="faceless-status", classes="muted")
+            yield RichLog(id="faceless-log", highlight=True, markup=True, wrap=True)
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        btn_id = event.button.id or ""
+
+        if btn_id.startswith("niche-"):
+            self._toggle_group("niche-", btn_id)
+
+        elif btn_id.startswith("voice-"):
+            self._selected_voice = btn_id.replace("voice-", "")
+            self._toggle_group("voice-", btn_id)
+
+        elif btn_id.startswith("dur-"):
+            self._selected_duration = int(btn_id.replace("dur-", ""))
+            self._toggle_group("dur-", btn_id)
+
+        elif btn_id.startswith("orient-"):
+            self._selected_orientation = btn_id.replace("orient-", "")
+            self._toggle_group("orient-", btn_id)
+
+        elif btn_id.startswith("plat-"):
+            pid = btn_id.replace("plat-", "")
+            btn = self.query_one(f"#{btn_id}")
+            if pid in self._selected_platforms and len(self._selected_platforms) > 1:
+                self._selected_platforms.discard(pid)
+                btn.remove_class("selected")
+            else:
+                self._selected_platforms.add(pid)
+                btn.add_class("selected")
+
+        elif btn_id == "btn-clear-faceless-log":
+            self.query_one("#faceless-log").clear()
+
+    def _toggle_group(self, prefix: str, active_id: str):
+        """Single-select toggle for a button group."""
+        for btn in self.query(Button):
+            if (btn.id or "").startswith(prefix):
+                if btn.id == active_id:
+                    btn.add_class("selected")
+                else:
+                    btn.remove_class("selected")
+
+    def get_topic(self) -> str:
+        return self.query_one("#faceless-topic-input").value.strip()
+
+    def get_niche(self) -> str:
+        for btn in self.query(Button):
+            if (btn.id or "").startswith("niche-") and btn.has_class("selected"):
+                return btn.id.replace("niche-", "")
+        return "technology"
+
+    def log(self, msg: str):
+        self.query_one("#faceless-log").write(msg)
+
+    def set_status(self, msg: str, style: str = "muted"):
+        label = self.query_one("#faceless-status")
+        label.update(msg)
+        label.set_class(style == "error",   "error-text")
+        label.set_class(style == "success", "success-text")
+        label.set_class(style == "muted",   "muted")
+
+
+# ---------------------------------------------------------------------------
 # Main Exousia App
 # ---------------------------------------------------------------------------
 
@@ -444,6 +642,7 @@ class ExousiaApp(App):
         Binding("3", "switch_tab('clips')", "Clips"),
         Binding("4", "switch_tab('corpus')", "Corpus"),
         Binding("f5", "refresh_stats", "Refresh"),
+        Binding("5", "switch_tab('faceless')", "Faceless"),
     ]
 
     # App state
@@ -465,6 +664,8 @@ class ExousiaApp(App):
                 yield ClipsTab(id="clips-widget")
             with TabPane("④ CORPUS", id="corpus"):
                 yield CorpusTab(id="corpus-widget")
+            with TabPane("⑤ FACELESS", id="faceless"):
+                yield FacelessTab(id="faceless-widget")
         yield Footer()
 
     def on_mount(self):
@@ -673,6 +874,120 @@ class ExousiaApp(App):
     @on(Button.Pressed, "#btn-run")
     def _on_run_pressed(self, event: Button.Pressed):
         self._start_run()
+
+    # -----------------------------------------------------------------------
+    # Faceless pipeline
+    # -----------------------------------------------------------------------
+
+    @on(Button.Pressed, "#btn-run-faceless")
+    def _on_faceless_run_pressed(self, event: Button.Pressed):
+        self._start_faceless()
+
+    def _start_faceless(self):
+        if self._pipeline_running:
+            ft = self.query_one("#faceless-widget", FacelessTab)
+            ft.set_status("Pipeline already running…", "muted")
+            return
+
+        self.action_switch_tab("faceless")
+        ft = self.query_one("#faceless-widget", FacelessTab)
+        topic = ft.get_topic()
+        if not topic:
+            ft.set_status("Enter a topic first.", "error")
+            return
+
+        self._run_faceless_worker(
+            topic       = topic,
+            niche       = ft.get_niche(),
+            voice       = ft._selected_voice,
+            duration    = ft._selected_duration,
+            orientation = ft._selected_orientation,
+            platforms   = list(ft._selected_platforms),
+        )
+
+    @work(exclusive=True, thread=True)
+    def _run_faceless_worker(
+        self,
+        topic: str,
+        niche: str,
+        voice: str,
+        duration: int,
+        orientation: str,
+        platforms: list,
+    ):
+        import asyncio
+
+        self._pipeline_running = True
+        ft = self.query_one("#faceless-widget", FacelessTab)
+        self.call_from_thread(ft.set_status, "Faceless pipeline starting…", "muted")
+
+        cmd = [
+            sys.executable,
+            str(Path(__file__).parent / "faceless_orchestrator.py"),
+            topic,
+            "--niche",       niche,
+            "--platforms",   *platforms,
+            "--output",      "output/faceless",
+            "--voice",       voice,
+            "--duration",    str(duration),
+            "--orientation", orientation,
+            "--skip-telegram",
+        ]
+
+        self.call_from_thread(ft.log, f"[bold {BRAND_ORANGE}]⚡ FACELESS[/] Starting")
+        self.call_from_thread(ft.log, f"[{BRAND_MUTED}]Topic: {topic}[/]")
+        self.call_from_thread(ft.log, f"[{BRAND_MUTED}]Niche: {niche} | Voice: {voice} | {duration}s | {orientation}[/]")
+        self.call_from_thread(ft.log, f"[{BRAND_MUTED}]Platforms: {', '.join(platforms)}[/]")
+        self.call_from_thread(ft.log, f"[{BRAND_MUTED}]{'─' * 60}[/]")
+
+        t_start = time.time()
+
+        try:
+            proc = subprocess.Popen(
+                cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                cwd=str(Path(__file__).parent),
+            )
+
+            for line in proc.stdout:
+                line = line.rstrip()
+                if not line:
+                    continue
+                if "[ScriptGen]"       in line: styled = f"[{BRAND_GREEN}]{line}[/]"
+                elif "[Voiceover]"     in line: styled = f"[cyan]{line}[/]"
+                elif "[BrollFetcher]"  in line: styled = f"[magenta]{line}[/]"
+                elif "[VideoAssembler]" in line: styled = f"[yellow]{line}[/]"
+                elif "[ThumbnailGen]"  in line: styled = f"[blue]{line}[/]"
+                elif "[Uploader]"      in line: styled = f"[bold {BRAND_GREEN}]{line}[/]"
+                elif "[Faceless]"      in line: styled = f"[bold {BRAND_LIGHT}]{line}[/]"
+                elif "ERROR" in line or "error" in line.lower():
+                    styled = f"[{BRAND_ORANGE}]{line}[/]"
+                elif "DONE" in line or "===" in line:
+                    styled = f"[bold {BRAND_ORANGE}]{line}[/]"
+                else:
+                    styled = f"[{BRAND_MUTED}]{line}[/]"
+                self.call_from_thread(ft.log, styled)
+
+            proc.wait()
+            elapsed = time.time() - t_start
+
+            if proc.returncode == 0:
+                self.call_from_thread(ft.set_status, f"✓ Done in {elapsed:.1f}s", "success")
+                self._run_count += 1
+                self._last_run_time   = datetime.now().strftime("%H:%M:%S")
+                self._last_run_status = f"✓ faceless {elapsed:.1f}s"
+            else:
+                self.call_from_thread(ft.set_status, f"✗ Exit {proc.returncode}", "error")
+                self._last_run_status = "✗ faceless failed"
+
+        except Exception as e:
+            self.call_from_thread(ft.log, f"[{BRAND_ORANGE}]FATAL: {e}[/]")
+            self.call_from_thread(ft.set_status, f"Fatal: {e}", "error")
+        finally:
+            self._pipeline_running = False
+            self.call_from_thread(self._refresh_dashboard)
 
 
 # ---------------------------------------------------------------------------

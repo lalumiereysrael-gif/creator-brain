@@ -88,4 +88,22 @@ echo "       python-telegram-bot ffmpeg-python pillow opencv-contrib-python"
 echo "  4. python orchestrator.py <your_video.mp4> --skip-telegram (first test)"
 echo "  5. Add .txt files to ${DRIVE_BASE}/corpus/ for semantic scoring"
 echo ""
+echo "[setup] Installing Python dependencies..."
+pip install \
+    faster-whisper chromadb sentence-transformers \
+    python-telegram-bot ffmpeg-python pillow opencv-contrib-python \
+    textual textual-serve \
+    edge-tts requests \
+    google-api-python-client google-auth-oauthlib \
+    playwright
+
+echo "[setup] Installing Playwright browsers..."
+playwright install chromium
+
+echo ""
+echo "[setup] Faceless pipeline dependencies installed."
+echo "  → edge-tts    : voiceover (free, no API key)"
+echo "  → playwright  : TikTok / Instagram / Facebook upload"
+echo "  → google APIs : YouTube upload (needs client_secrets.json)"
+echo ""
 echo "[setup] Done."
