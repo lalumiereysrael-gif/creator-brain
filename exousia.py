@@ -469,8 +469,13 @@ class ExousiaApp(App):
 
     def on_mount(self):
         self.title = "EXOUSIA  ·  Creator Brain Terminal"
-        self._init_brain()
         self._refresh_dashboard()
+        self._init_brain_worker()
+
+    @work(thread=True)
+    def _init_brain_worker(self):
+        self._init_brain()
+        self.call_from_thread(self._refresh_dashboard)
 
     def _init_brain(self):
         try:
