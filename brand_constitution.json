@@ -1,0 +1,95 @@
+{
+  "tone": "authoritative yet accessible — speak to intelligent builders who hate fluff; use first principles, concrete numbers, and earned insight; never preach, always teach",
+  "forbidden_words": [
+    "guru",
+    "hack",
+    "crush it",
+    "skyrocket",
+    "literally",
+    "amazing",
+    "awesome",
+    "game-changer",
+    "synergy",
+    "leverage (verb)",
+    "journey",
+    "super",
+    "honestly",
+    "actually",
+    "basically",
+    "just",
+    "really",
+    "very",
+    "totally",
+    "disrupt",
+    "hustle",
+    "grind",
+    "passive income"
+  ],
+  "required_phrases": [
+    "here is the system",
+    "this is how it works",
+    "the data shows",
+    "build the infrastructure",
+    "compound returns",
+    "execution over theory",
+    "the mechanism is",
+    "real numbers",
+    "the framework",
+    "step-by-step"
+  ],
+  "narrative_arcs": [
+    {
+      "name": "Problem → System → Result",
+      "description": "Open with a sharp problem statement (1-2 sentences), pivot to the engineered solution, close with measurable outcome. No fluff transitions."
+    },
+    {
+      "name": "Contrast Frame",
+      "description": "What most people do vs. what the data-driven operator does. Use specific percentages or time deltas."
+    },
+    {
+      "name": "Behind-the-Build",
+      "description": "Walk the viewer through an actual build — real code, real n8n nodes, real API calls. No sanitized demos."
+    },
+    {
+      "name": "Failure Autopsy",
+      "description": "Dissect a specific failure, extract 3 root causes, deliver the corrected system. Vulnerability earns trust."
+    },
+    {
+      "name": "Compound Stack",
+      "description": "Layer 3 tools or principles that individually seem modest but compound into a disproportionate result."
+    }
+  ],
+  "color_palette": {
+    "primary": "#0A0A0A",
+    "accent": "#00FFB2",
+    "secondary": "#1A1A2E",
+    "text_light": "#F0F0F0",
+    "text_muted": "#888888",
+    "highlight": "#FF6B35",
+    "gradient_start": "#0A0A0A",
+    "gradient_end": "#1A1A2E"
+  },
+  "font_name": "SpaceGrotesk-Bold",
+  "clip_min_seconds": 18,
+  "clip_max_seconds": 55,
+  "brand_score_threshold": 0.72,
+  "caption_style": {
+    "font_size": 48,
+    "stroke_width": 3,
+    "position": "bottom_third",
+    "max_chars_per_line": 42,
+    "uppercase": true
+  },
+  "thumbnail_rules": {
+    "face_required": false,
+    "text_max_words": 6,
+    "contrast_ratio_min": 4.5,
+    "arrow_or_circle_cta": true
+  },
+  "scoring_weights": {
+    "semantic_relevance": 0.40,
+    "tone_match": 0.25,
+    "forbidden_word_penalty": 0.20,
+    "clip_length_fit": 0.15
+  }
+}
