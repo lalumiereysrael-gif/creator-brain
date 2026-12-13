@@ -24,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 sys.path.insert(0, str(Path(__file__).parent / "agents"))
 
 from agents.script_generator   import generate_script
-from agents.voiceover_agent    import generate_voiceover
+from agents.voiceover_agent    import generate_voiceover_async as generate_voiceover
 from agents.broll_fetcher      import fetch_broll
 from agents.video_assembler    import assemble_video
 from agents.thumbnail_generator import generate_thumbnail
@@ -124,7 +124,7 @@ async def run_faceless_pipeline(
 
     # ── 2. Voiceover ──────────────────────────────────────────────────────────
     _step(2, f"Generating voiceover ({voice})...")
-    voiceover = generate_voiceover(
+    voiceover = await generate_voiceover(
         text       = script.full_text,
         output_dir = str(output_dir),
         voice      = voice,

@@ -7,6 +7,7 @@ Facebook : Playwright browser automation
 """
 
 import asyncio
+import json
 import os
 import pickle
 from pathlib import Path
@@ -120,7 +121,79 @@ def upload_youtube(
     return url
 
 
+# ── Session helpers ───────────────────────────────────────────────────────────
+
+_SESSION_DIR = Path.home() / ".creator_brain_sessions"
+
+def _session_path(platform: str) -> Path:
+    _SESSION_DIR.mkdir(exist_ok=True)
+    return _SESSION_DIR / f"{platform}_session.json"
+
+
 # ── TikTok (Playwright) ───────────────────────────────────────────────────────
+
+def _load_cookie_file(platform: str) -> Optional[list]:
+    """
+    Load cookies exported from Cookie-Editor browser extension.
+    Looks for <platform>_cookies.json in the creator_brain root directory.
+    """
+    base = Path(__file__).parent.parent
+    cookie_file = base / f"{platform}_cookies.json"
+    if cookie_file.exists():
+        try:
+            with open(cookie_file) as f:
+                cookies = json.load(f)
+            print(f"[Uploader] {platform}: loaded {len(cookies)} cookies from {cookie_file.name}")
+            return cookies
+        except Exception as e:
+            print(f"[Uploader] {platform}: failed to load cookies — {e}")
+    return None
+
+
+async def _add_cookies_to_context(ctx, cookies: list, domain: str):
+    """Add Cookie-Editor exported cookies to a Playwright context."""
+    pw_cookies = []
+    for c in cookies:
+        cookie = {
+            "name":   c.get("name", ""),
+            "value":  c.get("value", ""),
+            "domain": c.get("domain", domain),
+            "path":   c.get("path", "/"),
+        }
+        if "sameSite" in c and c["sameSite"] in ("Strict", "Lax", "None"):
+            cookie["sameSite"] = c["sameSite"]
+        if "expirationDate" in c:
+            cookie["expires"] = float(c["expirationDate"])
+        if "httpOnly" in c:
+            cookie["httpOnly"] = bool(c["httpOnly"])
+        if "secure" in c:
+            cookie["secure"] = bool(c["secure"])
+        if cookie["name"] and cookie["value"]:
+            pw_cookies.append(cookie)
+    if pw_cookies:
+        await ctx.add_cookies(pw_cookies)
+
+
+async def _tiktok_login(page, email: str, password: str) -> bool:
+    """Perform TikTok email login. Returns True on success."""
+    from playwright.async_api import TimeoutError as PWTimeout
+    try:
+        await page.click("text=Use phone / email / username", timeout=8000)
+        await page.wait_for_timeout(1000)
+        try:
+            await page.click("text=Log in with email or username", timeout=4000)
+            await page.wait_for_timeout(800)
+        except Exception:
+            pass
+        await page.fill("input[name='username']", email)
+        await page.fill("input[type='password']", password)
+        await page.click("button:has-text('Log in')", timeout=8000)
+        await page.wait_for_load_state("networkidle", timeout=20000)
+        # Confirm we left the login page
+        return "login" not in page.url.lower()
+    except PWTimeout:
+        return False
+
 
 async def _upload_tiktok_async(
     video_path: str,
@@ -130,49 +203,79 @@ async def _upload_tiktok_async(
 ) -> bool:
     from playwright.async_api import async_playwright, TimeoutError as PWTimeout
 
+    session_file = _session_path("tiktok")
+    UA = (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+    )
+
     async with async_playwright() as p:
         browser = await p.chromium.launch(headless=True)
-        ctx     = await browser.new_context(
-            user_agent=(
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                "AppleWebKit/537.36 (KHTML, like Gecko) "
-                "Chrome/120.0.0.0 Safari/537.36"
-            )
-        )
+
+        # Load saved session if exists
+        ctx_kwargs = dict(user_agent=UA)
+        if session_file.exists():
+            ctx_kwargs["storage_state"] = str(session_file)
+            print("[Uploader] TikTok: loading saved session")
+
+        ctx  = await browser.new_context(**ctx_kwargs)
+
+        # Inject Cookie-Editor cookies if provided
+        cookie_list = _load_cookie_file("tiktok")
+        if cookie_list and not session_file.exists():
+            await _add_cookies_to_context(ctx, cookie_list, ".tiktok.com")
+
         page = await ctx.new_page()
 
         try:
-            # TikTok web upload
-            await page.goto(
-                "https://www.tiktok.com/upload", wait_until="networkidle", timeout=30000
-            )
+            await page.goto("https://www.tiktok.com/upload", timeout=30000)
+            await page.wait_for_load_state("networkidle", timeout=20000)
+            await page.wait_for_timeout(2000)
 
             # Login if redirected
             if "login" in page.url.lower():
-                # Try email login
-                await page.click("text=Use phone / email / username", timeout=8000)
-                await page.click("text=Log in with email or username", timeout=8000)
-                await page.fill("input[name='username']", email)
-                await page.fill("input[type='password']", password)
-                await page.click("button[type='submit']", timeout=8000)
+                if cookie_list:
+                    print("[Uploader] TikTok: cookies loaded but still on login page — cookies may be expired")
+                    return False
+                print("[Uploader] TikTok: logging in...")
+                ok = await _tiktok_login(page, email, password)
+                if not ok:
+                    body = await page.inner_text("body")
+                    if "Maximum number of attempts" in body:
+                        print("[Uploader] TikTok: rate-limited — wait 30min and retry")
+                    else:
+                        print("[Uploader] TikTok: login failed")
+                    return False
+
+                # Save session
+                await ctx.storage_state(path=str(session_file))
+                print("[Uploader] TikTok: session saved")
+
+                await page.goto("https://www.tiktok.com/upload", timeout=30000)
                 await page.wait_for_load_state("networkidle", timeout=20000)
-                await page.goto(
-                    "https://www.tiktok.com/upload", wait_until="networkidle", timeout=30000
-                )
+                await page.wait_for_timeout(3000)
+
+            if "login" in page.url.lower():
+                print("[Uploader] TikTok: still on login page — cannot upload")
+                return False
 
             # Upload file
             file_input = page.locator("input[type='file']").first
-            await file_input.set_input_files(video_path)
-            await page.wait_for_timeout(6000)
+            await file_input.set_input_files(video_path, timeout=15000)
+            await page.wait_for_timeout(8000)
 
             # Caption
             cap_box = page.locator("[data-e2e='caption-input']").first
             if await cap_box.count():
                 await cap_box.click()
-                await cap_box.fill(caption[:150])
+                await page.keyboard.press("Control+a")
+                await page.keyboard.type(caption[:150])
 
-            # Post
+            # Post button
             post_btn = page.locator("[data-e2e='post-button']").first
+            if not await post_btn.count():
+                # fallback selector
+                post_btn = page.locator("button:has-text('Post')").first
             if await post_btn.count():
                 await post_btn.click()
                 await page.wait_for_timeout(10000)
@@ -215,6 +318,28 @@ def upload_tiktok(
 
 # ── Instagram (Playwright) ────────────────────────────────────────────────────
 
+async def _ig_login(page, email: str, password: str) -> bool:
+    """Perform Instagram login. Returns True on success."""
+    from playwright.async_api import TimeoutError as PWTimeout
+    try:
+        await page.goto("https://www.instagram.com/accounts/login/", timeout=30000)
+        await page.wait_for_load_state("networkidle", timeout=15000)
+        await page.fill("input[name='email']",    email)
+        await page.fill("input[name='pass']",     password)
+        await page.click("[role='button']:has-text('Log in')")
+        await page.wait_for_load_state("networkidle", timeout=20000)
+        # Dismiss "Save login info" / notification prompts
+        for txt in ["Not Now", "Not now", "Skip", "Later"]:
+            try:
+                await page.click(f"button:has-text('{txt}')", timeout=4000)
+                await page.wait_for_timeout(800)
+            except Exception:
+                pass
+        return "login" not in page.url.lower()
+    except PWTimeout:
+        return False
+
+
 async def _upload_instagram_async(
     video_path: str,
     caption: str,
@@ -223,64 +348,85 @@ async def _upload_instagram_async(
 ) -> bool:
     from playwright.async_api import async_playwright, TimeoutError as PWTimeout
 
+    session_file = _session_path("instagram")
+    UA = (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+    )
+
     async with async_playwright() as p:
         browser = await p.chromium.launch(headless=True)
-        ctx     = await browser.new_context(
-            user_agent=(
-                "Mozilla/5.0 (Linux; Android 11; Pixel 5) "
-                "AppleWebKit/537.36 (KHTML, like Gecko) "
-                "Chrome/120.0.0.0 Mobile Safari/537.36"
-            ),
-            viewport={"width": 390, "height": 844},
-        )
+
+        ctx_kwargs = dict(user_agent=UA, viewport={"width": 1280, "height": 800})
+        if session_file.exists():
+            ctx_kwargs["storage_state"] = str(session_file)
+            print("[Uploader] Instagram: loading saved session")
+
+        ctx  = await browser.new_context(**ctx_kwargs)
+
+        # Inject Cookie-Editor cookies if provided
+        ig_cookies = _load_cookie_file("instagram")
+        if ig_cookies and not session_file.exists():
+            await _add_cookies_to_context(ctx, ig_cookies, ".instagram.com")
+
         page = await ctx.new_page()
 
         try:
-            await page.goto("https://www.instagram.com/accounts/login/", timeout=30000)
+            # Check if already logged in
+            await page.goto("https://www.instagram.com/", timeout=30000)
+            await page.wait_for_load_state("networkidle", timeout=15000)
+            await page.wait_for_timeout(2000)
 
-            await page.fill("input[name='username']", email)
-            await page.fill("input[name='password']", password)
-            await page.click("button[type='submit']")
-            await page.wait_for_load_state("networkidle", timeout=20000)
+            if "login" in page.url.lower() or await page.query_selector("input[name='email']"):
+                if ig_cookies:
+                    print("[Uploader] Instagram: cookies loaded but still on login — cookies may be expired")
+                    return False
+                print("[Uploader] Instagram: logging in...")
+                ok = await _ig_login(page, email, password)
+                if not ok:
+                    print("[Uploader] Instagram: login failed")
+                    return False
+                await ctx.storage_state(path=str(session_file))
+                print("[Uploader] Instagram: session saved")
+                await page.goto("https://www.instagram.com/", timeout=30000)
+                await page.wait_for_load_state("networkidle", timeout=15000)
+                await page.wait_for_timeout(2000)
 
-            # Dismiss modals
-            for btn_text in ["Not Now", "Not now", "Skip"]:
-                try:
-                    await page.click(f"button:has-text('{btn_text}')", timeout=4000)
-                except Exception:
-                    pass
+            # Click Create / New post
+            new_post = page.locator("a[href='/create/select/'], svg[aria-label='New post']").first
+            if not await new_post.count():
+                new_post = page.locator("[aria-label='New post']").first
+            await new_post.click(timeout=10000)
+            await page.wait_for_timeout(1500)
 
-            # Create new post
-            await page.click("[aria-label='New post']", timeout=10000)
-            await page.wait_for_timeout(1000)
-
-            # Select Reel
+            # Select Reel if option shown
             try:
                 await page.click("button:has-text('Reel')", timeout=5000)
+                await page.wait_for_timeout(1000)
             except Exception:
                 pass
 
             # Upload file
-            await page.set_input_files("input[type='file']", video_path)
-            await page.wait_for_timeout(4000)
+            await page.set_input_files("input[type='file']", video_path, timeout=10000)
+            await page.wait_for_timeout(5000)
 
-            # Navigate through the creation flow
-            for _ in range(2):
+            # Click through creation steps (Crop → Next → Next)
+            for _ in range(3):
                 try:
-                    await page.click("button:has-text('Next')", timeout=8000)
+                    await page.click("button:has-text('Next')", timeout=6000)
                     await page.wait_for_timeout(1500)
                 except Exception:
                     break
 
             # Caption
-            cap_box = page.locator("[aria-label='Write a caption...']").first
+            cap_box = page.locator("textarea[aria-label='Write a caption...'], [aria-label='Write a caption...']").first
             if await cap_box.count():
                 await cap_box.click()
                 await page.keyboard.type(caption[:2200])
 
             # Share
-            await page.click("button:has-text('Share')", timeout=10000)
-            await page.wait_for_timeout(6000)
+            await page.click("button:has-text('Share')", timeout=12000)
+            await page.wait_for_timeout(8000)
             print("[Uploader] Instagram: ✓ submitted")
             return True
 

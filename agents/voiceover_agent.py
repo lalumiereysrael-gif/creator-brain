@@ -46,8 +46,8 @@ def _segments_to_srt(segments: List[dict], srt_path: str):
             f.write(f"{i}\n{fmt(seg['start'])} --> {fmt(seg['end'])}\n{text}\n\n")
 
 
-async def _generate_audio_async(text: str, audio_path: str, voice: str):
-    """Generate audio file via edge-tts."""
+async def _generate_audio_edge_tts(text: str, audio_path: str, voice: str):
+    """Generate audio via edge-tts (requires Microsoft TTS access)."""
     try:
         import edge_tts
     except ImportError:
@@ -62,74 +62,142 @@ async def _generate_audio_async(text: str, audio_path: str, voice: str):
                 f.write(chunk["data"])
 
 
-def _transcribe_for_timing(audio_path: str) -> List[dict]:
+def _generate_audio_espeak(text: str, audio_path: str, voice: str):
     """
-    Transcribe audio with faster-whisper (tiny model) to get sentence-level timing.
-    Returns list of {start, end, text} dicts.
+    Fallback: generate audio via espeak-ng (local, no network needed).
+    Writes WAV then converts to MP3 via ffmpeg.
     """
+    import subprocess
+    import tempfile
+
+    # Map voice keys to espeak-ng voices
+    espeak_voices = {
+        "male_us":   "en-us",
+        "female_us": "en-us+f3",
+        "male_uk":   "en-gb",
+        "female_uk": "en-gb+f3",
+        "male_au":   "en",
+        "female_au": "en+f3",
+    }
+    espeak_voice = espeak_voices.get(voice, "en-us")
+
+    wav_path = audio_path.replace(".mp3", ".wav")
+
+    # Generate WAV with espeak-ng
+    subprocess.run([
+        "espeak-ng",
+        "-v", espeak_voice,
+        "-s", "145",    # speed (words/min)
+        "-a", "180",    # amplitude
+        "-p", "50",     # pitch
+        "-w", wav_path,
+        text,
+    ], check=True, capture_output=True)
+
+    # Convert WAV → MP3
+    subprocess.run([
+        "/usr/bin/ffmpeg", "-y",
+        "-i", wav_path,
+        "-codec:a", "libmp3lame", "-b:a", "128k",
+        audio_path,
+    ], check=True, capture_output=True)
+
+    # Remove WAV
     try:
-        from faster_whisper import WhisperModel
-    except ImportError:
-        raise ImportError("faster-whisper not installed.")
+        Path(wav_path).unlink(missing_ok=True)
+    except Exception:
+        pass
 
-    model = WhisperModel("tiny", device="cpu", compute_type="int8")
-    segments_iter, _ = model.transcribe(audio_path, language="en")
 
-    result = []
-    last_end = 0.0
-    for seg in segments_iter:
-        result.append({
-            "start": seg.start,
-            "end": seg.end,
-            "text": seg.text.strip(),
+async def _generate_audio_async(text: str, audio_path: str, voice: str):
+    """Try edge-tts first; fall back to espeak-ng on network failure."""
+    try:
+        await _generate_audio_edge_tts(text, audio_path, voice)
+    except Exception as e:
+        print(f"[Voiceover] edge-tts failed ({type(e).__name__}: {e}) — falling back to espeak-ng")
+        _generate_audio_espeak(text, audio_path, voice)
+
+
+def _get_audio_duration(audio_path: str) -> float:
+    """Get audio duration via ffprobe."""
+    import json, subprocess
+    result = subprocess.run(
+        ["/usr/bin/ffprobe", "-v", "quiet", "-print_format", "json",
+         "-show_format", audio_path],
+        capture_output=True, text=True, timeout=10,
+    )
+    try:
+        data = json.loads(result.stdout)
+        return float(data.get("format", {}).get("duration", 0))
+    except Exception:
+        return 0.0
+
+
+def _estimate_timing_from_text(text: str, duration: float) -> List[dict]:
+    """
+    Generate caption segments with estimated timing from text + duration.
+    Splits into ~8-word chunks, distributes timing proportionally by word count.
+    No model needed — works offline on any hardware.
+    """
+    words = text.split()
+    total_words = len(words)
+    if total_words == 0 or duration <= 0:
+        return [{"start": 0.0, "end": duration, "text": text}]
+
+    # Group into chunks of ~8 words
+    chunk_size = 8
+    chunks = []
+    for i in range(0, len(words), chunk_size):
+        chunks.append(" ".join(words[i:i + chunk_size]))
+
+    # Assign timing proportionally
+    secs_per_word = duration / total_words
+    segments = []
+    cursor = 0.0
+    for chunk in chunks:
+        chunk_words = len(chunk.split())
+        chunk_dur = chunk_words * secs_per_word
+        segments.append({
+            "start": round(cursor, 3),
+            "end":   round(cursor + chunk_dur, 3),
+            "text":  chunk,
         })
-        last_end = seg.end
+        cursor += chunk_dur
 
-    return result, last_end
+    return segments
 
 
-def generate_voiceover(
+async def generate_voiceover_async(
     text: str,
     output_dir: str,
     voice: str = "male_us",
 ) -> VoiceoverResult:
     """
-    Generate voiceover MP3 + timed SRT captions.
-
-    Uses edge-tts for audio, faster-whisper for caption timing.
-
-    Args:
-        text: Full script text to speak.
-        output_dir: Directory to write voiceover.mp3 + captions.srt.
-        voice: Voice key (see VOICES dict).
-
-    Returns:
-        VoiceoverResult with paths and timing data.
+    Async version — use this when already inside an event loop.
+    Generates audio via edge-tts (falls back to espeak-ng).
+    Captions are estimated from text + duration — no Whisper needed.
     """
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 
     audio_path = str(output_dir / "voiceover.mp3")
-    srt_path = str(output_dir / "captions.srt")
+    srt_path   = str(output_dir / "captions.srt")
 
-    # Step 1: Generate audio
     print(f"[Voiceover] Generating audio ({VOICES.get(voice, voice)})...")
-    asyncio.run(_generate_audio_async(text, audio_path, voice))
+    await _generate_audio_async(text, audio_path, voice)
 
     if not Path(audio_path).exists() or Path(audio_path).stat().st_size < 100:
         raise RuntimeError(f"Voiceover audio generation failed: {audio_path}")
 
-    # Step 2: Transcribe for timing
-    print("[Voiceover] Transcribing for caption timing...")
-    segments, duration = _transcribe_for_timing(audio_path)
+    duration = _get_audio_duration(audio_path)
+    if duration <= 0:
+        duration = len(text.split()) / 2.5  # rough fallback
 
-    # Step 3: Write SRT
+    print(f"[Voiceover] Estimating caption timing ({duration:.1f}s)...")
+    segments = _estimate_timing_from_text(text, duration)
     _segments_to_srt(segments, srt_path)
 
-    print(
-        f"[Voiceover] Done: {audio_path} "
-        f"({duration:.1f}s, {len(segments)} caption blocks)"
-    )
+    print(f"[Voiceover] Done: {audio_path} ({duration:.1f}s, {len(segments)} caption blocks)")
 
     return VoiceoverResult(
         audio_path=audio_path,
@@ -137,6 +205,15 @@ def generate_voiceover(
         duration=duration,
         segments=segments,
     )
+
+
+def generate_voiceover(
+    text: str,
+    output_dir: str,
+    voice: str = "male_us",
+) -> VoiceoverResult:
+    """Synchronous wrapper — safe to call from non-async code."""
+    return asyncio.run(generate_voiceover_async(text, output_dir, voice))
 
 
 # ── CLI ───────────────────────────────────────────────────────────────────────

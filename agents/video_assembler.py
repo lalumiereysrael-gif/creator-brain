@@ -129,16 +129,23 @@ def assemble_video(
 
     # ── 2. Build concat list (loop B-roll until duration is covered) ──────────
     concat_list = output_dir / "_concat_list.txt"
-    total_accumulated = 0.0
 
+    # Pre-compute clip durations once
+    clip_durations = [(clip, _get_duration(clip)) for clip in broll_clips]
+    # Remove zero-duration clips
+    clip_durations = [(c, d) for c, d in clip_durations if d > 0]
+    if not clip_durations:
+        raise ValueError("All B-roll clips reported 0 duration")
+
+    target_footage = vo_duration + 10  # +10s buffer
+    total_accumulated = 0.0
     with open(concat_list, "w") as f:
-        while total_accumulated < vo_duration + 10:
-            for clip in broll_clips:
-                dur = _get_duration(clip)
+        while total_accumulated < target_footage:
+            for clip, dur in clip_durations:
                 abs_path = str(Path(clip).resolve())
                 f.write(f"file '{abs_path}'\n")
                 total_accumulated += dur
-                if total_accumulated >= vo_duration + 10:
+                if total_accumulated >= target_footage:
                     break
 
     # ── 3. Concat + scale B-roll (strip audio) ────────────────────────────────
